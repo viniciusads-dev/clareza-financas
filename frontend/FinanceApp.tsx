@@ -90,6 +90,7 @@ export default function FinanceApp({ user, onLogout }: { user: AuthUser; onLogou
       view === "overview" &&
       kind === "transactions" &&
       !record &&
+      !extra?.accountId &&
       overviewAccountId !== ALL_ACCOUNTS
         ? overviewAccountId
         : undefined;

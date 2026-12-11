@@ -1,18 +1,30 @@
 "use client";
 
-import { Info } from "lucide-react";
-
 import type { PageProps } from "@/frontend/finance/types";
 import Empty from "@/frontend/components/finance/Empty";
 
 import GoalCard from "@/frontend/components/finance/GoalCard";
+import { goalSavings } from "@/shared/finance";
 
 export default function GoalsPage({ state, hidden, openEditor, askDelete }: Pick<PageProps, "state" | "hidden" | "openEditor" | "askDelete">) {
+  const saved = goalSavings(state);
+  const goalsWithHistory = new Set(state.transactions.flatMap(({ toGoalId, fromGoalId }) => [toGoalId, fromGoalId]));
 
   return (
     <>
       <div className="goals-grid standalone-goals">
-        {state.goals.map(goal => <GoalCard key={goal.id} goal={goal} hidden={hidden} openEditor={openEditor} askDelete={askDelete} canDelete={true} />)}
+        {state.goals.map((goal) => (
+          <GoalCard
+            key={goal.id}
+            goal={goal}
+            saved={saved[goal.id]}
+            accountName={state.accounts.find((account) => account.id === goal.accountId)?.name}
+            hidden={hidden}
+            openEditor={openEditor}
+            askDelete={askDelete}
+            canDelete={!goal.openingReserved && !goalsWithHistory.has(goal.id)}
+          />
+        ))}
       </div>
       {!state.goals.length && (
         <section className="panel">
@@ -30,14 +42,6 @@ export default function GoalsPage({ state, hidden, openEditor, askDelete }: Pick
           />
         </section>
       )}
-      <div className="info-note">
-        <Info size={18} />
-        <p>
-          Agora o Clareza sugere um valor mensal com base no que
-          falta e no prazo informado. Atualizar a meta não movimenta
-          suas contas.
-        </p>
-      </div>
     </>
   );
 }

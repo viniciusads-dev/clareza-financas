@@ -17,6 +17,8 @@ export type Transaction = {
     category: string;
     accountId: string;
     toId?: string;
+    toGoalId?: string;
+    fromGoalId?: string;
     date: string;
     status: "paid" | "pending";
     groupId?: string;
@@ -45,6 +47,9 @@ export type Goal = {
     name: string;
     target: number;
     saved: number;
+    accountId?: string;
+    openingReserved?: number;
+    openingReservedDate?: string;
     date: string;
     color: string;
 };
@@ -375,6 +380,10 @@ export function splitAmount(amount: number, n: number): number[] {
 export function balances(s: State, asOf = today()): Record<string, number> {
     const out: Record<string, number> = {};
     for (const a of s.accounts) out[a.id] = a.opening;
+    for (const goal of s.goals) {
+        if (goal.accountId && goal.accountId in out && goal.openingReservedDate && goal.openingReservedDate <= asOf)
+            out[goal.accountId] += goal.openingReserved ?? 0;
+    }
     for (const t of s.transactions) {
         const a = s.accounts.find((a) => a.id === t.accountId);
         if (!a) continue;
@@ -391,6 +400,40 @@ export function balances(s: State, asOf = today()): Record<string, number> {
         }
     }
     return out;
+}
+
+export function goalSavings(s: State, asOf = today()): Record<string, number> {
+    const saved = Object.fromEntries(s.goals.map((goal) => [
+        goal.id,
+        goal.accountId
+            ? goal.openingReservedDate && goal.openingReservedDate <= asOf
+                ? goal.openingReserved ?? 0
+                : 0
+            : goal.saved,
+    ]));
+    for (const transaction of s.transactions) {
+        if (transaction.type !== "transfer" || transaction.status !== "paid" || transaction.date > asOf)
+            continue;
+        if (transaction.toGoalId && Object.hasOwn(saved, transaction.toGoalId))
+            saved[transaction.toGoalId] += transaction.amount;
+        if (transaction.fromGoalId && Object.hasOwn(saved, transaction.fromGoalId))
+            saved[transaction.fromGoalId] -= transaction.amount;
+    }
+    return saved;
+}
+
+export function accountBalances(s: State, asOf = today()) {
+    const total = balances(s, asOf);
+    const saved = goalSavings(s, asOf);
+    const reserved: Record<string, number> = {};
+    for (const goal of s.goals) {
+        if (goal.accountId)
+            reserved[goal.accountId] = (reserved[goal.accountId] ?? 0) + saved[goal.id];
+    }
+    const available = Object.fromEntries(s.accounts.map(({ id }) => [
+        id, total[id] - (reserved[id] ?? 0),
+    ]));
+    return { total, reserved, available, saved };
 }
 export function monthStats(s: State, month: string) {
     const tx = s.transactions.filter((t) => t.date.startsWith(month));

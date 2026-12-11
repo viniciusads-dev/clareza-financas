@@ -294,4 +294,64 @@
 .cashflow-amount.income{color:#438c61}
 .cashflow-note,.cashflow-empty{margin-top:14px;color:#929e94;font-size:10px;line-height:1.6}
 .cashflow-empty{padding:16px;border:1px dashed #e4ebe4;border-radius:8px;background:#fbfcfa;text-align:center}
+
+.destination-trigger {
+  align-items: center;
+  background: #fff;
+  border: 1px solid #dfe7da;
+  border-radius: 7px;
+  color: #50624b;
+  display: flex;
+  font-size: 14px;
+  gap: 8px;
+  justify-content: space-between;
+  min-height: 43px;
+  min-width: 0;
+  padding: 9px 12px;
+  text-align: left;
+  width: 100%;
+}
+
+.destination-trigger svg { flex: none; }
+.destination-trigger span { overflow-wrap: anywhere; }
+.destination-trigger:focus-visible,
+.destination-options button:focus-visible {
+  outline: 2px solid #547c58;
+  outline-offset: -2px;
+}
+
+[data-slot="popover-content"].destination-menu {
+  background: #fff;
+  border-color: #dfe7da;
+  max-height: min(65dvh, var(--radix-popover-content-available-height));
+  max-width: var(--radix-popover-content-available-width);
+  overflow: auto;
+  padding: 8px;
+  width: max(230px, var(--radix-popover-trigger-width));
+  z-index: 60;
+}
+
+.destination-options button {
+  align-items: center;
+  border-radius: 6px;
+  color: #486048;
+  display: flex;
+  font-size: 13px;
+  gap: 8px;
+  justify-content: space-between;
+  min-height: 42px;
+  padding: 8px;
+  text-align: left;
+  width: 100%;
+}
+
+.destination-options button:hover,
+.destination-options button[aria-pressed="true"] { background: #eff5ec; }
+.destination-options p { color: #62765a; font-size: 12px; padding: 8px; }
+.destination-options button span { overflow-wrap: anywhere; }
+.goal-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.account-reserves { display: grid; gap: 6px; margin-top: 8px; font-size: 12px; color: #52654b; }
+.account-reserves div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
+.account-reserves dd { font-weight: 600; }
+.balance-reserves { flex-wrap: wrap; }
 @media(max-width:767px){.cashflow-summary{grid-template-columns:1fr 1fr}.cashflow-summary .cashflow-ending{grid-column:1/-1}.cashflow-day{grid-template-columns:1fr;gap:10px}.cashflow-day-head{flex-direction:row;align-items:center;justify-content:space-between}.cashflow-day-head>span{align-items:flex-end;text-align:right}}

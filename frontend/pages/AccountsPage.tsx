@@ -4,7 +4,7 @@ import { ArrowRight, ArrowUpRight, CreditCard, Info, Pencil, Plus, Trash2 } from
 
 import { Progress } from "@/components/ui/progress";
 
-import { balances, brl, cardInvoiceForPurchaseDate, cardInvoicesFor, today, type Account, type CardInvoice, type State } from "@/shared/finance";
+import { accountBalances, brl, cardInvoiceForPurchaseDate, cardInvoicesFor, today, type Account, type CardInvoice, type State } from "@/shared/finance";
 
 import { monthLabel } from "@/frontend/finance/presentation";
 import type { PageProps } from "@/frontend/finance/types";
@@ -285,15 +285,15 @@ export default function AccountsPage({ state, hidden, openEditor, askDelete, sta
     return hidden ? "R$ •••••" : brl(value);
   }
 
-  const balancesByAccount = useMemo(() => balances(state), [state]);
+  const { total, reserved, available } = useMemo(() => accountBalances(state), [state]);
   const creditCards = useMemo(
     () => state.accounts
       .filter((account) => account.kind === "credit")
       .map((account) => ({
         account,
-        totalDebt: Math.max(0, -(balancesByAccount[account.id] ?? 0)),
+        totalDebt: Math.max(0, -(total[account.id] ?? 0)),
       })),
-    [state.accounts, balancesByAccount],
+    [state.accounts, total],
   );
   return (
     <>
@@ -360,11 +360,15 @@ export default function AccountsPage({ state, hidden, openEditor, askDelete, sta
                   : "Conta bancária"}
               </span>
               <div className="account-balance">
-                <span>Saldo atual</span>
+                <span>Disponível</span>
                 <strong>
-                  {displayMoney(balancesByAccount[account.id] ?? 0)}
+                  {displayMoney(available[account.id] ?? 0)}
                 </strong>
               </div>
+              <dl className="account-reserves">
+                <div><dt>Guardado em metas</dt><dd>{displayMoney(reserved[account.id] ?? 0)}</dd></div>
+                <div><dt>Total na conta</dt><dd>{displayMoney(total[account.id] ?? 0)}</dd></div>
+              </dl>
               <div className="account-card-footer">
                 <button
                   className="text-button"

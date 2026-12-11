@@ -20,10 +20,13 @@ export function createEditor(real: State, month: string, kind: FormKind, record?
     subcategory: "",
     tags: "",
     accountId:
-      real.accounts.find((account) => account.kind !== "credit")?.id ??
-      real.accounts[0]?.id ??
-      "",
+      kind === "goals"
+        ? ""
+        : real.accounts.find((account) => account.kind !== "credit")?.id ?? real.accounts[0]?.id ?? "",
     toId: "",
+    toGoalId: "",
+    fromGoalId: "",
+    saved: "0,00",
     date: today(),
     status: "paid",
     installments: "1",

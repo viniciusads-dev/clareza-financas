@@ -8,11 +8,14 @@ import {
   scheduledIncomeDate,
   splitAmount,
   today,
+  type Account,
+  type Goal,
   type IncomePlan,
   type Recurrence,
   type State,
   type Transaction,
 } from "../../shared/finance";
+import { goalTransferConflict, isGoalTransfer } from "./goal-transfers";
 export interface Env {
   DB: D1Database;
 }
@@ -38,6 +41,7 @@ const month = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 const name = z.string().trim().min(1).max(100);
 const id = z.string().min(1).max(100);
 const color = z.string().regex(/^#[\da-fA-F]{6}$/);
+const manualGoal = z.object({ name, target: amount, saved: cents, date, color }).strict();
 const schemas = {
   accounts: z
     .object({
@@ -59,6 +63,8 @@ const schemas = {
       category: name,
       accountId: id,
       toId: id.optional(),
+      toGoalId: id.optional(),
+      fromGoalId: id.optional(),
       date,
       status: z.enum(["paid", "pending"]),
       subcategory: name.optional(),
@@ -81,7 +87,10 @@ const schemas = {
       month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
     })
     .strict(),
-  goals: z.object({ name, target: amount, saved: cents, date, color }).strict(),
+  goals: manualGoal.extend({
+    accountId: id.optional(),
+    initialFunding: z.enum(["account", "separate"]).optional(),
+  }),
   recurrences: z
     .object({
       title: name,
@@ -136,7 +145,7 @@ const onboardingSchema = z
       })
       .strict()
       .optional(),
-    goal: schemas.goals.optional(),
+    goal: manualGoal.optional(),
   })
   .strict();
 class HttpError extends Error {
@@ -228,7 +237,16 @@ function idempotencyStatement(
   payloadHash: string,
   status: number,
   response: object,
+  revision?: number,
 ) {
+  // A stale snapshot makes owner NULL and aborts the whole D1 batch.
+  // Successful user mutations append a request, so this doubles as a per-owner revision.
+  if (revision !== undefined)
+    return db.prepare(
+      `INSERT INTO finance_requests (id, owner, created, method, path, payload_hash, status, response)
+       VALUES (?, CASE WHEN (${financeRevisionSql}) = ? THEN ? END, ?, ?, ?, ?, ?, ?)`,
+    ).bind(requestId, owner, revision, owner, Date.now(), method, path, payloadHash, status, JSON.stringify(response));
+
   return db
     .prepare(
       "INSERT INTO finance_requests (id, owner, created, method, path, payload_hash, status, response) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -243,6 +261,11 @@ function idempotencyStatement(
       status,
       JSON.stringify(response),
     );
+}
+const financeRevisionSql = "SELECT COALESCE(MAX(rowid), 0) FROM finance_requests WHERE owner = ?";
+async function financeRevision(db: D1Database, owner: string) {
+  return (await db.prepare(`SELECT (${financeRevisionSql}) AS revision`)
+    .bind(owner).first<{ revision: number }>())?.revision ?? 0;
 }
 async function syncRecurrences(db: D1Database, owner: string) {
   const { results } = await db
@@ -759,18 +782,21 @@ export async function handleApi(request: Request, env: Env): Promise<Response> {
     const payloadHash = await digestText(
       request.method === "DELETE" ? "" : JSON.stringify(input),
     );
-    const prior = await env.DB.prepare(
-      "SELECT method, path, payload_hash, status, response FROM finance_requests WHERE id = ? AND owner = ?",
-    )
-      .bind(requestId, owner)
-      .first<{
-        method?: string;
-        path?: string;
-        payload_hash?: string;
-        status?: number;
-        response?: string;
-      }>();
-    if (prior) {
+    const protectedWrite = ["accounts", "goals", "transactions"].includes(path[0]);
+    const revision = protectedWrite ? await financeRevision(env.DB, owner) : undefined;
+    const replay = async () => {
+      const prior = await env.DB.prepare(
+        "SELECT method, path, payload_hash, status, response FROM finance_requests WHERE id = ? AND owner = ?",
+      )
+        .bind(requestId, owner)
+        .first<{
+          method?: string;
+          path?: string;
+          payload_hash?: string;
+          status?: number;
+          response?: string;
+        }>();
+      if (!prior) return;
       if (
         prior.method &&
         (prior.method !== request.method ||
@@ -789,7 +815,9 @@ export async function handleApi(request: Request, env: Env): Promise<Response> {
         }
       }
       return json({ ok: true, replayed: true });
-    }
+    };
+    const recorded = await replay();
+    if (recorded) return recorded;
     const recent = await env.DB.prepare(
       "SELECT COUNT(*) AS count FROM finance_requests WHERE owner = ? AND created > ?",
     )
@@ -854,6 +882,12 @@ export async function handleApi(request: Request, env: Env): Promise<Response> {
     if (!Object.hasOwn(schemas, kind))
       throw new HttpError(404, "Recurso não encontrado.");
     const state = await readState(env.DB, owner);
+    const concurrentError = () => new HttpError(409, "Os dados mudaram enquanto você editava. Tente salvar novamente.");
+    if (revision !== undefined && await financeRevision(env.DB, owner) !== revision) {
+      const recorded = await replay();
+      if (recorded) return recorded;
+      throw concurrentError();
+    }
     const list = state[kind];
     const record = path[1] ? list.find((r) => r.id === path[1]) : undefined;
     if (path[1] && !record)
@@ -863,6 +897,17 @@ export async function handleApi(request: Request, env: Env): Promise<Response> {
     const createdIds: string[] = [];
     const statements: D1PreparedStatement[] = [];
     if (request.method === "DELETE") {
+      if (kind === "accounts" && state.goals.some((goal) => goal.accountId === record!.id))
+        throw new HttpError(409, "Esta conta possui metas vinculadas.");
+      if (kind === "goals" && (
+        (record as Goal).openingReserved ||
+        state.transactions.some((transaction) => transaction.toGoalId === record!.id || transaction.fromGoalId === record!.id)
+      ))
+        throw new HttpError(409, "Esta meta possui saldo inicial ou movimentações no histórico.");
+      if (kind === "transactions" && isGoalTransfer(record as Transaction)) {
+        const conflict = goalTransferConflict(state, today(), record as Transaction);
+        if (conflict) throw new HttpError(409, conflict);
+      }
       if (
         kind === "accounts" &&
         state.transactions.some(
@@ -926,7 +971,7 @@ export async function handleApi(request: Request, env: Env): Promise<Response> {
         );
         if (
           t.type !== "transfer" &&
-          (t.toId || t.invoiceMonth || hasCardInvoiceFields)
+          (t.toId || isGoalTransfer(t) || t.invoiceMonth || hasCardInvoiceFields)
         )
           throw new HttpError(
             400,
@@ -934,13 +979,24 @@ export async function handleApi(request: Request, env: Env): Promise<Response> {
           );
         if (t.type === "transfer") {
           const dest = state.accounts.find((a) => a.id === t.toId);
-          if (!dest || dest.id === account.id || account.kind === "credit")
+          const goalId = t.toGoalId ?? t.fromGoalId;
+          const goal = goalId ? state.goals.find((candidate) => candidate.id === goalId) : undefined;
+          if (!dest || (!goalId && dest.id === account.id) || account.kind === "credit")
             throw new HttpError(
               400,
               "Escolha contas válidas para a transferência.",
             );
           if (t.status !== "paid")
             throw new HttpError(400, "Transferências devem estar concluídas.");
+          if (goalId && (
+            (t.toGoalId && t.fromGoalId) ||
+            goal?.accountId !== dest.id ||
+            dest.kind === "credit" ||
+            (t.fromGoalId && dest.id !== account.id)
+          ))
+            throw new HttpError(400, "Escolha uma meta vinculada à conta de destino. O resgate volta para a conta da meta.");
+          if (goalId && t.date > today())
+            throw new HttpError(400, "Informe uma data até hoje para movimentar o saldo de uma meta.");
         }
         if (t.type === "transfer") {
           const dest = state.accounts.find((candidate) => candidate.id === t.toId);
@@ -997,6 +1053,12 @@ export async function handleApi(request: Request, env: Env): Promise<Response> {
             400,
             "O valor deve cobrir ao menos um centavo por parcela.",
           );
+        const next = { id: record?.id ?? "", ...t };
+        const previous = record as Transaction | undefined;
+        if (isGoalTransfer(next) || isGoalTransfer(previous)) {
+          const conflict = goalTransferConflict(state, today(), previous, next);
+          if (conflict) throw new HttpError(409, conflict);
+        }
         if (request.method === "PUT") {
           const old = record as Transaction;
           if (
@@ -1142,6 +1204,58 @@ export async function handleApi(request: Request, env: Env): Promise<Response> {
           }
         }
       } else {
+        if (kind === "accounts" && record && (data as Account).kind === "credit" &&
+          state.goals.some((goal) => goal.accountId === record.id))
+          throw new HttpError(409, "Uma conta com metas vinculadas não pode ser convertida em cartão.");
+        if (kind === "goals") {
+          const { initialFunding, ...inputGoal } = schemas.goals.parse(data);
+          const previous = record as Goal | undefined;
+          const goalId = previous?.id ?? crypto.randomUUID();
+          const account = state.accounts.find((candidate) => candidate.id === inputGoal.accountId);
+          const linkedBefore = Boolean(previous?.accountId);
+          if (inputGoal.accountId && (!account || account.kind === "credit"))
+            throw new HttpError(400, "Escolha uma conta válida para vincular à meta.");
+          if (linkedBefore && previous?.accountId !== inputGoal.accountId && (
+            previous?.openingReserved ||
+            state.transactions.some((transaction) => transaction.toGoalId === goalId || transaction.fromGoalId === goalId)
+          ))
+            throw new HttpError(409, "Uma meta com saldo inicial ou histórico precisa manter a conta vinculada.");
+          if (initialFunding && (!account || linkedBefore || !inputGoal.saved))
+            throw new HttpError(400, "O saldo inicial é definido ao vincular uma meta com valor guardado.");
+          if (account && inputGoal.saved && (linkedBefore || !initialFunding))
+            throw new HttpError(400, "Informe de onde vem o valor já guardado ao vincular a meta.");
+
+          const opening = initialFunding === "separate"
+            ? { openingReserved: inputGoal.saved, openingReservedDate: today() }
+            : previous?.openingReserved
+              ? { openingReserved: previous.openingReserved, openingReservedDate: previous.openingReservedDate }
+              : {};
+          const nextGoal = { ...inputGoal, ...opening, saved: account ? 0 : inputGoal.saved };
+          data = nextGoal;
+          if (account && initialFunding === "account") {
+            const contribution: Transaction = {
+              id: crypto.randomUUID(),
+              title: "Saldo inicial da meta",
+              type: "transfer",
+              category: "Transferência",
+              accountId: account.id,
+              toId: account.id,
+              toGoalId: goalId,
+              amount: inputGoal.saved,
+              date: today(),
+              status: "paid",
+            };
+            const candidate = { ...state, goals: [...state.goals.filter((goal) => goal.id !== goalId), { id: goalId, ...nextGoal }] };
+            const conflict = goalTransferConflict(candidate, today(), undefined, contribution);
+            if (conflict) throw new HttpError(409, conflict);
+            const { id: contributionId, ...entry } = contribution;
+            statements.push(insert(env.DB, owner, "transactions", entry, contributionId));
+          }
+          if (!previous) {
+            createdIds.push(goalId);
+            statements.push(insert(env.DB, owner, kind, nextGoal, goalId));
+          }
+        }
         if (kind === "incomePlans") {
           const plan = schemas.incomePlans.parse(data);
           const planAccount = plan.accountId
@@ -1263,7 +1377,7 @@ export async function handleApi(request: Request, env: Env): Promise<Response> {
               "UPDATE finance_records SET data = ? WHERE id = ? AND owner = ? AND kind = ?",
             ).bind(JSON.stringify(data), record!.id, owner, kind),
           );
-        } else {
+        } else if (kind !== "goals") {
           const recordId = crypto.randomUUID();
           createdIds.push(recordId);
           statements.push(insert(env.DB, owner, kind, data, recordId));
@@ -1285,9 +1399,18 @@ export async function handleApi(request: Request, env: Env): Promise<Response> {
         payloadHash,
         responseStatus,
         responsePayload,
+        revision,
       ),
     );
-    await env.DB.batch(statements);
+    try {
+      await env.DB.batch(statements);
+    } catch (error) {
+      const recorded = await replay();
+      if (recorded) return recorded;
+      if (revision !== undefined && await financeRevision(env.DB, owner) !== revision)
+        throw concurrentError();
+      throw error;
+    }
     return json(responsePayload, responseStatus);
   } catch (error) {
     if (error instanceof HttpError)

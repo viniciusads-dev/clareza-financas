@@ -5,16 +5,21 @@ import type { PageProps } from "@/frontend/finance/types";
 import { brl, type Goal } from "@/shared/finance";
 import { ArrowUpRight, Sparkles, Target, Trash2 } from "lucide-react";
 import { type CSSProperties } from "react";
-export default function GoalCard({ goal, hidden, openEditor, askDelete, canDelete = false }: Pick<PageProps, "hidden" | "openEditor" | "askDelete"> & { goal: Goal; canDelete?: boolean }) {
+export default function GoalCard({ goal, saved = goal.saved, accountName, hidden, openEditor, askDelete, canDelete = false }: Pick<PageProps, "hidden" | "openEditor" | "askDelete"> & {
+  goal: Goal;
+  saved?: number;
+  accountName?: string;
+  canDelete?: boolean;
+}) {
   function displayMoney(value: number) {
     return hidden ? "R$ •••••" : brl(value);
   }
 
   const percentage = Math.min(
     100,
-    Math.round((goal.saved / goal.target) * 100),
+    Math.round((saved / goal.target) * 100),
   );
-  const remaining = Math.max(0, goal.target - goal.saved);
+  const remaining = Math.max(0, goal.target - saved);
   const monthly = remaining
     ? Math.ceil(remaining / monthsUntil(goal.date))
     : 0;
@@ -32,8 +37,9 @@ export default function GoalCard({ goal, hidden, openEditor, askDelete, canDelet
         </span>
       </div>
       <h3>{goal.name}</h3>
+      {accountName && <span className="soft-text">{accountName}</span>}
       <p>
-        <strong>{displayMoney(goal.saved)}</strong>{" "}
+        <strong>{displayMoney(saved)}</strong>{" "}
         <span>de {displayMoney(goal.target)}</span>
       </p>
       <Progress
@@ -47,6 +53,20 @@ export default function GoalCard({ goal, hidden, openEditor, askDelete, canDelet
           ? `Sugestão: ${displayMoney(monthly)} por mês`
           : "Meta concluída. Que conquista!"}
       </div>
+      {goal.accountId && (
+        <div className="goal-actions">
+          <button type="button" className="primary-button" onClick={() => openEditor("transactions", undefined, {
+            type: "transfer", toId: goal.accountId!, toGoalId: goal.id, title: "Aporte na meta",
+          })}>
+            Guardar dinheiro
+          </button>
+          <button type="button" className="secondary-button" onClick={() => openEditor("transactions", undefined, {
+            type: "transfer", accountId: goal.accountId!, toId: goal.accountId!, fromGoalId: goal.id, title: "Resgate da meta",
+          })}>
+            Resgatar
+          </button>
+        </div>
+      )}
       <div className="goal-bottom">
         <span>
           {shortDate(goal.date)} de {goal.date.slice(0, 4)}

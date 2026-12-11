@@ -3,15 +3,171 @@ import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
-import {handleApi,readState,money,brl,addMonths,cardDue,cardInvoiceForPurchaseDate,cardInvoicesFor,splitAmount,balances,invoiceBalance,creditCardInvoiceSummary,today,isBusinessDay,scheduledIncomeDate} from '../.sites-runtime/finance-test.mjs';
+import {handleApi,readState,money,brl,addMonths,cardDue,cardInvoiceForPurchaseDate,cardInvoicesFor,splitAmount,balances,accountBalances,monthStats,invoiceBalance,creditCardInvoiceSummary,today,isBusinessDay,scheduledIncomeDate} from '../.sites-runtime/finance-test.mjs';
 const account={name:'Conta',kind:'checking',opening:100000,color:'#267a55',limit:0,closing:5,due:12};
 const fixtureTokens={alice:'fixture-session-alice',bob:'fixture-session-bob'};
 function fixtureCookie(owner){return owner?`clareza_session=${fixtureTokens[owner]}`:''}
 function req(path,method='GET',data,owner='alice',key=crypto.randomUUID(),origin='https://finance.test'){return new Request('https://finance.test/api/'+path,{method,headers:{...(owner?{Cookie:fixtureCookie(owner)}:{}),'Content-Type':'application/json','Origin':origin,'Idempotency-Key':key},body:method==='GET'||method==='DELETE'?undefined:JSON.stringify(data)})}
 function authReq(path,method='POST',data,cookie=''){return new Request('https://finance.test/api/'+path,{method,headers:{'Content-Type':'application/json','Origin':'https://finance.test',...(cookie?{Cookie:cookie}:{})},body:method==='GET'?undefined:JSON.stringify(data)})}
 function seedFixtureUsers(sqlite){const now=Date.now();for(const [owner,token] of Object.entries(fixtureTokens)){sqlite.prepare('INSERT INTO app_users (id,email,name,password_hash,password_salt,password_iterations,created) VALUES (?,?,?,?,?,?,?)').run(owner,`${owner}@fixture.test`,owner,'fixture-hash','fixture-salt',1,now);sqlite.prepare('INSERT INTO app_sessions (id,user_id,token_hash,created,expires) VALUES (?,?,?,?,?)').run(`session-${owner}`,owner,createHash('sha256').update(token).digest('hex'),now,now+86400000)}}
-function database(){const sqlite=new DatabaseSync(':memory:');sqlite.exec(readFileSync(new URL('../drizzle/0000_overjoyed_lenny_balinger.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('../drizzle/0001_add_app_auth.sql',import.meta.url),'utf8'));sqlite.exec(readFileSync(new URL('../drizzle/0002_store_idempotency_results.sql',import.meta.url),'utf8'));seedFixtureUsers(sqlite);const db={prepare(sql){let params=[];const statement={bind(...p){params=p;return statement},async first(){return sqlite.prepare(sql).get(...params)||null},async all(){return {results:sqlite.prepare(sql).all(...params)}},async run(){return sqlite.prepare(sql).run(...params)}};return statement},async batch(statements){sqlite.exec('BEGIN');try{const out=[];for(const s of statements)out.push(await s.run());sqlite.exec('COMMIT');return out}catch(e){sqlite.exec('ROLLBACK');throw e}}};return {db,sqlite}}
-async function seed(db,owner='alice',data=account){const r=await handleApi(req('accounts','POST',data,owner),{DB:db});assert.equal(r.status,201);return (await readState(db,owner)).accounts.at(-1)}
+function database() {
+  const sqlite = new DatabaseSync(':memory:');
+  for (const migration of ['0000_overjoyed_lenny_balinger', '0001_add_app_auth', '0002_store_idempotency_results']) {
+    sqlite.exec(readFileSync(new URL(`../drizzle/${migration}.sql`, import.meta.url), 'utf8'));
+  }
+  seedFixtureUsers(sqlite);
+  const db = {
+    prepare(sql) {
+      let params = [];
+      const statement = {
+        bind(...values) { params = values; return statement; },
+        async first() { return sqlite.prepare(sql).get(...params) || null; },
+        async all() { return { results: sqlite.prepare(sql).all(...params) }; },
+        run() { return sqlite.prepare(sql).run(...params); },
+      };
+      return statement;
+    },
+    async batch(statements) {
+      sqlite.exec('BEGIN');
+      try {
+        const results = statements.map((statement) => statement.run());
+        sqlite.exec('COMMIT');
+        return results;
+      } catch (error) {
+        sqlite.exec('ROLLBACK');
+        throw error;
+      }
+    },
+  };
+  return { db, sqlite };
+}
+async function seed(db, owner = 'alice', data = account) {
+  const response = await handleApi(req('accounts', 'POST', data, owner), { DB: db });
+  assert.equal(response.status, 201);
+  const { id } = await response.json();
+  return (await readState(db, owner)).accounts.find((entry) => entry.id === id);
+}
+
+const goalDraft = { name: 'Reserva', target: 500000, saved: 0, date: '2028-12-31', color: '#267a55' };
+async function createGoal(db, draft, owner = 'alice') {
+  const response = await handleApi(req('goals', 'POST', { ...goalDraft, ...draft }, owner), { DB: db });
+  assert.equal(response.status, 201, await response.clone().text());
+  return (await response.json()).id;
+}
+
+function transfer(accountId, toId, amount, goal = {}) {
+  return { title: 'Transferência', type: 'transfer', category: 'Transferência', amount, accountId, toId, status: 'paid', date: today(), ...goal };
+}
+
+test('Same-bank and cross-bank goal deposits preserve total cash and stay outside income and expenses', async () => {
+  const { db } = database();
+  const nubank = await seed(db, 'alice', { ...account, name: 'Nubank', opening: 300000 });
+  const picpay = await seed(db, 'alice', { ...account, name: 'PicPay', opening: 0 });
+  const reserve = await createGoal(db, { accountId: nubank.id });
+  const gamer = await createGoal(db, { name: 'PC Gamer', accountId: picpay.id });
+  const first = await handleApi(req('transactions', 'POST', transfer(nubank.id, nubank.id, 100000, { toGoalId: reserve })), { DB: db });
+  assert.equal(first.status, 201, await first.clone().text());
+  const key = crypto.randomUUID();
+  const second = () => handleApi(req('transactions', 'POST', transfer(nubank.id, picpay.id, 200000, { toGoalId: gamer }), 'alice', key), { DB: db });
+  const result = await second();
+  assert.equal(result.status, 201);
+  assert.deepEqual(await (await second()).json(), await result.json());
+  const state = await readState(db, 'alice');
+  assert.equal(state.transactions.length, 2);
+  assert.deepEqual(accountBalances(state), {
+    total: { [nubank.id]: 100000, [picpay.id]: 200000 },
+    reserved: { [nubank.id]: 100000, [picpay.id]: 200000 },
+    available: { [nubank.id]: 0, [picpay.id]: 0 },
+    saved: { [reserve]: 100000, [gamer]: 200000 },
+  });
+  const { income, expense } = monthStats(state, today().slice(0, 7));
+  assert.deepEqual([income, expense], [0, 0]);
+  const rejected = await handleApi(req('transactions', 'POST', transfer(nubank.id, picpay.id, 1, { toGoalId: gamer })), { DB: db });
+  assert.equal(rejected.status, 409);
+});
+
+test('Linking an existing transfer reuses its ID and protects withdrawals and references', async () => {
+  const { db } = database();
+  const bank = await seed(db);
+  const destination = await seed(db, 'alice', { ...account, opening: 0 });
+  const other = await seed(db, 'bob');
+  const reserve = await createGoal(db, { accountId: destination.id });
+  const foreignGoal = await createGoal(db, { accountId: other.id }, 'bob');
+  const original = transfer(bank.id, destination.id, 29000);
+  const created = await handleApi(req('transactions', 'POST', original), { DB: db });
+  const { id } = await created.json();
+  const invalid = await handleApi(req('transactions/' + id, 'PUT', { ...original, toGoalId: foreignGoal }), { DB: db });
+  assert.equal(invalid.status, 400);
+  const linked = await handleApi(req('transactions/' + id, 'PUT', { ...original, toGoalId: reserve }), { DB: db });
+  assert.equal(linked.status, 200);
+  const state = await readState(db, 'alice');
+  assert.deepEqual(state.transactions.map((entry) => entry.id), [id]);
+  assert.equal(accountBalances(state).available[bank.id], 71000);
+  assert.equal(accountBalances(state).reserved[destination.id], 29000);
+  const resgate = transfer(destination.id, destination.id, 10000, { fromGoalId: reserve });
+  const withdraw = await handleApi(req('transactions', 'POST', resgate), { DB: db });
+  assert.equal(withdraw.status, 201, await withdraw.clone().text());
+  assert.equal(accountBalances(await readState(db, 'alice')).available[destination.id], 10000);
+  for (const [path, method, payload] of [
+    ['transactions', 'POST', { ...resgate, amount: 19001 }],
+    ['transactions/' + id, 'DELETE'],
+    ['transactions/' + id, 'PUT', original],
+    ['goals/' + reserve, 'DELETE'],
+    ['accounts/' + destination.id, 'DELETE'],
+  ]) {
+    const response = await handleApi(req(path, method, payload), { DB: db });
+    assert.equal(response.status, 409, await response.clone().text());
+  }
+});
+
+test('Linking manual progress distinguishes existing cash from a separate opening reserve', async () => {
+  const { db } = database();
+  const bank = await seed(db);
+  const manual = await createGoal(db, { saved: 10000 });
+  assert.equal(accountBalances(await readState(db, 'alice')).available[bank.id], 100000);
+  const payload = { ...goalDraft, accountId: bank.id, saved: 10000 };
+  const noFunding = await handleApi(req('goals/' + manual, 'PUT', payload), { DB: db });
+  assert.equal(noFunding.status, 400);
+  const linked = await handleApi(req('goals/' + manual, 'PUT', { ...payload, initialFunding: 'account' }), { DB: db });
+  assert.equal(linked.status, 200, await linked.clone().text());
+  const apart = await createGoal(db, { accountId: bank.id, initialFunding: 'separate', saved: 15000 });
+  const state = await readState(db, 'alice');
+  const funds = accountBalances(state);
+  assert.deepEqual([funds.total[bank.id], funds.reserved[bank.id], funds.available[bank.id]], [115000, 25000, 90000]);
+  assert.deepEqual(funds.saved, { [manual]: 10000, [apart]: 15000 });
+  assert.equal(state.transactions.length, 1);
+});
+
+test('Concurrent deposits cannot overdraw the same source and duplicate retries replay one result', async () => {
+  const { db } = database();
+  const bank = await seed(db);
+  const reserve = await createGoal(db, { accountId: bank.id });
+  const originalBatch = db.batch;
+  function sendConcurrent(payload, firstKey, secondKey) {
+    let arrived = 0;
+    let release;
+    const barrier = new Promise((resolve) => { release = resolve; });
+    db.batch = async (statements) => {
+      if (++arrived === 2) release();
+      await barrier;
+      return originalBatch(statements);
+    };
+    return Promise.all([firstKey, secondKey].map(
+      (key) => handleApi(req('transactions', 'POST', payload, 'alice', key), { DB: db }),
+    ));
+  }
+  const { id: accountId } = bank;
+  const competing = await sendConcurrent(transfer(accountId, accountId, 60000, { toGoalId: reserve }), crypto.randomUUID(), crypto.randomUUID());
+  assert.deepEqual(competing.map(({ status }) => status).sort(), [201, 409]);
+  const key = crypto.randomUUID();
+  const [first, second] = await sendConcurrent(transfer(accountId, accountId, 25000, { toGoalId: reserve }), key, key);
+  assert.equal(first.status, 201);
+  assert.equal(second.status, 201);
+  assert.deepEqual(await first.json(), await second.json());
+  const state = await readState(db, 'alice');
+  assert.equal(state.transactions.length, 2);
+  assert.equal(accountBalances(state).available[accountId], 15000);
+});
 test('BRL parser preserves cents and rejects excess precision',()=>{assert.equal(money('1.234,56'),123456);assert.equal(money('0,01'),1);assert.equal(money('-45,10'),-4510);assert.throws(()=>money('12,999'));assert.throws(()=>money('Infinity'));assert.throws(()=>money('1e6'))});
 test('BRL formatter receives cent values without scaling them twice',()=>{assert.match(brl(57298),/572,98/);assert.match(brl(2491),/24,91/)});
 test('Installments preserve every cent and include the card closing date',()=>{assert.deepEqual(splitAmount(10000,3),[3334,3333,3333]);assert.equal(addMonths('2026-01-31',1),'2026-02-28');assert.equal(addMonths('2024-01-31',1),'2024-02-29');assert.equal(cardDue('2026-09-05',5,12),'2026-09-12');assert.equal(cardDue('2026-09-04',5,12),'2026-09-12');assert.equal(cardDue('2026-12-26',25,5),'2027-02-05')});

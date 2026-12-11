@@ -3,7 +3,7 @@ import { ALL_ACCOUNTS, type AlertItem } from "@/frontend/finance/types";
 import {
   addDays,
   addMonths,
-  balances,
+  accountBalances,
   brl,
   invoiceBalance,
   monthStats,
@@ -358,7 +358,7 @@ export function overviewModel(
     addMonths(`${month}-01`, -1).slice(0, 7),
   );
   const currentDate = asOf;
-  const balancesByAccount = balances(state, currentDate);
+  const { total: balancesByAccount, reserved, saved } = accountBalances(state, currentDate);
 
   let cash = 0;
   let cardDebt = 0;
@@ -412,9 +412,13 @@ export function overviewModel(
     (budget) => budget.month === month,
   );
   const agendaItems = agendaFor(scopedState, currentDate);
+  const cashReserved = selectedAccount
+    ? reserved[selectedAccount.id] ?? 0
+    : Object.values(reserved).reduce((sum, amount) => sum + amount, 0);
+  const cashAvailable = cash - cashReserved;
   const projection = cashFlowProjection(
     state,
-    cash,
+    cashAvailable,
     accountId,
     currentDate,
   );
@@ -469,14 +473,14 @@ export function overviewModel(
         });
       });
     const overdueGoal = state.goals.find(
-      (goal) => goal.date < currentDate && goal.saved < goal.target,
+      (goal) => goal.date < currentDate && saved[goal.id] < goal.target,
     );
     if (overdueGoal)
       items.push({
         id: "goal",
         title: `${overdueGoal.name} precisa de um novo plano`,
         detail:
-          "Atualize o prazo ou o valor guardado para continuar acompanhando.",
+          "Confira quanto falta e se o prazo ainda faz sentido.",
         tone: "warning",
       });
     return items.slice(0, 5);
@@ -572,6 +576,9 @@ export function overviewModel(
   return {
     stats,
     cash,
+    cashReserved,
+    cashAvailable,
+    goalSavings: saved,
     cardDebt,
     cashPending,
     cardLimitAvailable,

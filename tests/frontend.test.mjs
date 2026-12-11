@@ -16,6 +16,33 @@ function props(state = demoState(month), uiSession = createUiSession()) {
 }
 const render = (Page, value) => renderToStaticMarkup(createElement(Page, value));
 const rows = html => (html.match(/data-slot="table-row"/g) ?? []).length - 1;
+
+test('Linked reserves stay in real cash and are excluded from the available cash projection', () => {
+  const bank = { id: 'bank', name: 'Nubank', kind: 'checking', opening: 300000, color: '#267a55' };
+  const goal = { id: 'reserve', name: 'Reserva de emergência', accountId: bank.id, date: '2028-01-10', color: bank.color, target: 500000, saved: 0 };
+  const day = today();
+  const movement = {
+    id: 'save', title: 'Aporte', type: 'transfer', category: 'Transferência',
+    accountId: bank.id, toId: bank.id, toGoalId: goal.id, status: 'paid', date: day, amount: 100000,
+  };
+  const state = { ...EMPTY, accounts: [bank], goals: [goal], transactions: [movement] };
+  const activeMonth = day.slice(0, 7);
+  const details = overviewModel(state, activeMonth, bank.id, day);
+  assert.equal(details.cash, 300000);
+  assert.equal(details.cashReserved, 100000);
+  assert.equal(details.cashAvailable, 200000);
+  assert.equal(details.projection.startBalance, 200000);
+  assert.equal(details.goalSavings[goal.id], 100000);
+  const accountsHtml = render(AccountsPage, props(state));
+  assert.match(accountsHtml, /Disponível.*2\.000,00.*Guardado em metas.*1\.000,00.*Total na conta.*3\.000,00/);
+  assert.doesNotMatch(render(AccountsPage, { ...props(state), hidden: true }), /[123]\.000,00/);
+  const historyHtml = render(TransactionsPage, { ...props(state), month: activeMonth });
+  assert.match(historyHtml, /Aporte · Reserva de emergência/);
+  assert.match(historyHtml, /Nubank → Nubank · Reserva de emergência/);
+  assert.equal(filterTransactions(state, state.transactions, 'emergência', 'transfer').length, 1);
+  assert.equal(createEditor(state, activeMonth, 'goals').values.accountId, '');
+});
+
 function largeState() {
   const state = demoState(month);
   return { ...state, transactions: Array.from({ length: 123 }, (_, i) => ({
@@ -233,7 +260,8 @@ test('Transaction filters survive unmount/remount and remain isolated between se
   assert.equal(createUiSession().getQuick(), '');
 });
 
-test('Card invoices use the close-date cycle and show full invoice due dates', () => {
+test('Card invoices use the close-date cycle and show full invoice due dates', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-09-23T15:00:00Z') });
   const card = { id: 'card', name: 'Cartão', kind: 'credit', opening: 0, color: '#d08b45', limit: 500000, closing: 24, due: 10 };
   const period = cardInvoiceForPurchaseDate(card, '2026-09-24');
   assert.deepEqual(
@@ -262,7 +290,8 @@ test('Card invoices use the close-date cycle and show full invoice due dates', (
   assert.match(transactions, /Visualizar movimentos/);
 });
 
-test('Agenda exposes editable pending card installments with purchase and invoice context', () => {
+test('Agenda exposes editable pending card installments with purchase and invoice context', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-09-23T15:00:00Z') });
   const card = { id: 'card', name: 'Cartão', kind: 'credit', opening: 0, color: '#d08b45', limit: 500000, closing: 24, due: 10 };
   const period = cardInvoiceForPurchaseDate(card, '2026-09-24');
   const transaction = { id: 'installment', title: 'Notebook', amount: 50000, type: 'expense', category: 'Compras', accountId: card.id, date: period.dueDate, purchaseDate: '2026-08-27', status: 'pending', installment: 2, installments: 6, cardInvoiceId: period.id, cardInvoicePeriodStart: period.periodStart, cardInvoicePeriodEnd: period.periodEnd, cardInvoiceDueDate: period.dueDate };
@@ -274,7 +303,7 @@ test('Agenda exposes editable pending card installments with purchase and invoic
   const html = render(AgendaPage, { ...props(state) });
   assert.match(html, /Editar Notebook/);
   assert.match(html, /Excluir Notebook/);
-  assert.match(html, /Fatura vence 10 de out/);
+  assert.match(html, /fatura vence 10 de out/);
 });
 
 test('Filtering preserves all matches for export and sorts by descending date', () => {

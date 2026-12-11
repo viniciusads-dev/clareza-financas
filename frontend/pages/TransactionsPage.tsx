@@ -16,7 +16,7 @@ import Empty from "@/frontend/components/finance/Empty";
 
 import TransactionTable from "@/frontend/components/finance/TransactionTable";
 
-import { filterTransactions } from "@/frontend/finance/transactions";
+import { filterTransactions, transactionAccountsLabel } from "@/frontend/finance/transactions";
 export default function TransactionsPage({ state, month, hidden, demo, openEditor, askDelete, uiSession }: Pick<PageProps, "state" | "month" | "hidden" | "demo" | "openEditor" | "askDelete" | "uiSession">) {
 
   const [controls, setControls] = useState(uiSession.getTransactions);
@@ -74,10 +74,7 @@ export default function TransactionsPage({ state, month, hidden, demo, openEdito
         transaction.category,
         transaction.subcategory ?? "",
         (transaction.amount / 100).toFixed(2).replace(".", ","),
-        [
-          state.accounts.find((account) => account.id === transaction.accountId)?.name ?? "",
-          transaction.toId ? `→ ${state.accounts.find((account) => account.id === transaction.toId)?.name ?? ""}` : "",
-        ].filter(Boolean).join(" "),
+        transactionAccountsLabel(state, transaction),
         transaction.status === "paid" ? "Concluído" : "Pendente",
       ]),
     ];

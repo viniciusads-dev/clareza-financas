@@ -39,7 +39,7 @@ function OverviewPage({ state, month, hidden, focus, openEditor, askDelete, setV
   const categoryColor = (name: string) => categoryColorFor(state, name);
   const selectedAccountId = overviewAccountId ?? ALL_ACCOUNTS;
   const updateAccount = setOverviewAccountId ?? (() => {});
-  const { stats, cash, cardDebt, cashPending, cardLimitAvailable, projection, categoryData, monthlyBudgets, agendaItems, alerts, insights, chartData, selectedAccount, selectedInvoice } = useMemo(
+  const { stats, cash, cashReserved, cashAvailable, goalSavings, cardDebt, cashPending, cardLimitAvailable, projection, categoryData, monthlyBudgets, agendaItems, alerts, insights, chartData, selectedAccount, selectedInvoice } = useMemo(
     () => overviewModel(state, month, selectedAccountId),
     [state, month, selectedAccountId],
   );
@@ -141,6 +141,12 @@ function OverviewPage({ state, month, hidden, focus, openEditor, askDelete, setV
                   : "O saldo registrado está abaixo de zero."}
             </span>
           </div>
+          {selectedAccount?.kind !== "credit" && (
+            <div className="balance-bottom balance-reserves">
+              <span>Disponível <strong>{displayMoney(cashAvailable)}</strong></span>
+              <span>Guardado em metas <strong>{displayMoney(cashReserved)}</strong></span>
+            </div>
+          )}
           <div className="balance-bottom">
             {selectedAccount?.kind === "credit" ? (
               <>
@@ -157,7 +163,7 @@ function OverviewPage({ state, month, hidden, focus, openEditor, askDelete, setV
                   Despesas pendentes <strong>{displayMoney(cashPending)}</strong>
                 </span>
                 <span title="Estimativa separada do saldo real, com movimentos previstos para os próximos 30 dias.">
-                  Saldo projetado em 30 dias <strong>{displayMoney(projection?.projectedBalance ?? cash)}</strong>
+                  Saldo projetado em 30 dias <strong>{displayMoney(projection?.projectedBalance ?? cashAvailable)}</strong>
                 </span>
               </>
             ) : (
@@ -200,7 +206,7 @@ function OverviewPage({ state, month, hidden, focus, openEditor, askDelete, setV
           <div className="section-head cashflow-section-head">
             <div>
               <h2><CalendarDays size={17} /> Fluxo de caixa projetado</h2>
-              <p>Próximos 30 dias. Esta estimativa não reduz o saldo real de hoje.</p>
+              <p>Próximos 30 dias a partir do saldo disponível. Esta estimativa não reduz o saldo real de hoje.</p>
             </div>
             <span className="cashflow-badge">PROJEÇÃO</span>
           </div>
@@ -557,7 +563,15 @@ function OverviewPage({ state, month, hidden, focus, openEditor, askDelete, setV
         </div>
         {state.goals.length ? (
           <div className="goals-grid">
-            {state.goals.slice(0, 2).map(goal => <GoalCard key={goal.id} goal={goal} hidden={hidden} openEditor={openEditor} askDelete={askDelete} canDelete={false} />)}
+            {state.goals.slice(0, 2).map(goal => <GoalCard
+              key={goal.id}
+              goal={goal}
+              saved={goalSavings[goal.id]}
+              accountName={state.accounts.find((account) => account.id === goal.accountId)?.name}
+              hidden={hidden}
+              openEditor={openEditor}
+              askDelete={askDelete}
+            />)}
           </div>
         ) : (
           <Empty

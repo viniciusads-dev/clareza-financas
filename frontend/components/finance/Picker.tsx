@@ -6,12 +6,16 @@ export default function Picker({
   onChange,
   options,
   allowEmpty = false,
+  emptyLabel = "Nenhuma",
+  disabled = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   options: { value: string; label: string }[];
   allowEmpty?: boolean;
+  emptyLabel?: string;
+  disabled?: boolean;
 }) {
   const selectedValue =
     value || (allowEmpty ? "__empty__" : (options[0]?.value ?? ""));
@@ -20,13 +24,14 @@ export default function Picker({
       <span>{label}</span>
       <Select
         value={selectedValue}
+        disabled={disabled}
         onValueChange={(next) => onChange(next === "__empty__" ? "" : next)}
       >
         <SelectTrigger aria-label={label}>
           <SelectValue placeholder="Selecione" />
         </SelectTrigger>
         <SelectContent position="popper">
-          {allowEmpty && <SelectItem value="__empty__">Nenhuma</SelectItem>}
+          {allowEmpty && <SelectItem value="__empty__">{emptyLabel}</SelectItem>}
           {options.map((option) => (
             <SelectItem key={option.value} value={option.value}>
               {option.label}

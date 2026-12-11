@@ -25,10 +25,10 @@ O registro rápido aceita `Café 12,50` e abre uma conferência com descrição 
 
 - Cadastro, edição e exclusão de contas, cartões, lançamentos, orçamentos e metas.
 - Receitas/despesas pagas e previstas, busca, filtros por mês e exportação CSV.
-- Transferências entre contas e registro de pagamento de fatura sem duplicar despesas.
+- Transferências entre contas ou para metas vinculadas e registro de pagamento de fatura como transferência.
 - Compras no cartão com até 48 parcelas, fechamento, vencimento e divisão exata dos centavos.
 - Orçamentos por categoria/mês, gráficos de despesas e fluxo acumulado mensal.
-- Metas com valor desejado, valor informado como guardado, prazo e sugestão mensal de economia.
+- Metas manuais ou vinculadas a uma conta, com valor desejado, prazo e sugestão mensal de economia. Metas vinculadas têm aportes e resgates no extrato.
 - Onboarding em três passos para criar a primeira conta, informar renda e iniciar uma meta.
 - Lançamentos recorrentes semanais, mensais ou anuais, gerados no momento certo sem serviço externo.
 - Agenda financeira com compromissos vencidos e próximos, alertas internos e insights determinísticos.
@@ -45,7 +45,7 @@ Os valores transitam na API como **centavos inteiros**. Uma compra de R$ 100,00 
 - Receitas/despesas mensais incluem lançamentos previstos. Parcelas do cartão entram no mês de vencimento. Transferências ficam fora do total de receitas e despesas.
 - Um pagamento de cartão é uma transferência associada explicitamente ao mês da fatura, mesmo quando pago em outro mês.
 - Saldo inicial negativo de cartão aparece na dívida total; não cria automaticamente lançamentos de uma fatura histórica.
-- Atualizar uma meta não movimenta contas. O valor guardado é informado manualmente.
+- O saldo de uma conta inclui o valor guardado. O disponível é o total menos o saldo das metas vinculadas, e é a base da projeção de caixa. Aportes e resgates são transferências internas. Um aporte pode aproveitar uma transferência que já está no extrato.
 - Excluir uma parcela exclui apenas aquela parcela. Parcelas existentes não são editadas em lote.
 
 ## Segurança implementada
