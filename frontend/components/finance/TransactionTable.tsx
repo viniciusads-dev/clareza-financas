@@ -28,6 +28,8 @@ export default function TransactionTable({ rows, state, hidden, openEditor, askD
       <TableBody>
         {rows.map((transaction) => {
           const invoice = cardInvoiceForTransaction(state, transaction);
+          const invoicePayment = transaction.type === "transfer" && Boolean(invoice);
+          const scheduled = invoicePayment && transaction.status === "paid" && transaction.date > asOf;
           const goal = goalForTransfer(state, transaction);
           const canLinkGoal = transaction.type === "transfer" && transaction.status === "paid" &&
             !goal && !invoice && linkedAccounts.has(transaction.toId) && transaction.date <= asOf;
@@ -49,7 +51,9 @@ export default function TransactionTable({ rows, state, hidden, openEditor, askD
                       ` · ${transaction.installment}/${transaction.installments}`}
                   </strong>
                   <span>
-                    {goal ? `${transaction.fromGoalId ? "Resgate" : "Aporte"} · ${goal.name}` : transaction.category}
+                    {goal ? `${transaction.fromGoalId ? "Resgate" : "Aporte"} · ${goal.name}`
+                      : invoicePayment ? scheduled ? "Pagamento agendado" : "Pagamento de fatura"
+                      : transaction.category}
                     {transaction.subcategory
                       ? ` · ${transaction.subcategory}`
                       : ""}
@@ -67,6 +71,12 @@ export default function TransactionTable({ rows, state, hidden, openEditor, askD
                       </em>
                     )}
                   </span>
+                  {scheduled && !compact && (
+                    <button className="text-button confirm-card-payment" type="button"
+                      onClick={() => openEditor("transactions", transaction, { confirmScheduled: "true" })}>
+                      Registrar como pago
+                    </button>
+                  )}
                 </div>
               </div>
             </TableCell>

@@ -354,4 +354,89 @@
 .account-reserves div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px; }
 .account-reserves dd { font-weight: 600; }
 .balance-reserves { flex-wrap: wrap; }
+
+.credit-accounts-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 440px), 1fr));
+  align-items: start;
+}
+.credit-invoice-navigation {
+  grid-template-columns: 40px minmax(0, 1fr) 40px auto;
+  align-items: end;
+}
+.credit-invoice-navigation > button { padding: 0; min-height: 40px; justify-content: center; }
+.credit-invoice-navigation .field { grid-column: auto; grid-row: auto; }
+.credit-invoice-status { margin-bottom: 6px; align-self: end; }
+.credit-invoice-period { margin: 0 0 14px; }
+.card-invoice-totals, .transaction-invoice-summary, .card-payment-balance {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid #e3ebe2;
+  border-radius: 11px;
+  background: #f5f9f3;
+}
+.card-invoice-totals dl { margin: 0; display: grid; gap: 5px; min-width: 130px; }
+.card-invoice-totals dl > div { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.card-invoice-totals dt { font-size: 12px; color: #526755; }
+.card-invoice-totals dd { font-size: 13px; font-weight: 650; color: #294e38; overflow-wrap: anywhere; text-align: right; }
+.card-invoice-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.card-invoice-actions > button { min-height: 42px; justify-content: center; }
+.balance-card .card-invoice-actions > button { background: #f4f8ef; color: #294e38; border-color: #f4f8ef; }
+.balance-card .card-invoice-actions > button.secondary-button { background: transparent; color: #fff; border-color: #ffffff85; }
+.transaction-invoice-summary { flex-wrap: wrap; margin-bottom: 18px; }
+.transaction-invoice-summary .card-invoice-actions { margin-top: 0; }
+.transaction-invoice-summary > div:first-child, .card-payment-balance > div, .card-purchase-preview {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.transaction-invoice-summary span, .card-payment-balance span, .card-purchase-preview span {
+  font-size: 13px;
+  color: #526755;
+  line-height: 1.45;
+}
+.transaction-invoice-summary strong, .card-payment-balance strong { color: #294e38; font-size: 22px; }
+.credit-invoice-purchases table { min-width: 0; }
+.credit-invoice-purchases table td:first-child { white-space: normal; }
+.credit-invoice-purchases .transaction-name strong, .credit-invoice-purchases .transaction-name span { overflow-wrap: anywhere; }
+.card-planning-details > div.credit-learning-metrics { display: grid; }
+.card-planning-details > div.credit-bank-progress { display: block; }
+.confirm-card-payment { margin-top: 5px; min-height: 34px; padding: 0; text-align: left; }
+.card-entry-shortcuts { display: flex; flex-wrap: wrap; gap: 8px; }
+.card-entry-shortcuts button { background: #f4f8f0; border: 1px solid #e1ebdf; border-radius: 7px; padding: 8px 10px; min-height: 40px; }
+.card-payment-context, .card-purchase-terms { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: end; gap: 12px; }
+.card-payment-context select, .card-form-details input { width: 100%; }
+.card-payment-context select { min-height: 43px; border: 1px solid #dfe7da; border-radius: 7px; padding: 7px 10px; }
+.card-purchase-terms [role="tablist"] { width: 100%; }
+.card-purchase-preview { padding: 12px; border: 1px solid #e3ebe2; border-radius: 8px; background: #f5f9f3; }
+.card-purchase-preview strong, .card-payment-result { color: #31553a; font-size: 13px; }
+.card-form-details summary { color: #526755; cursor: pointer; font-size: 13px; }
+.card-form-details label { margin-top: 9px; }
+.editor-form .form-footer { flex-wrap: wrap; align-items: center; }
+.editor-form .form-footer > .text-button { margin-right: auto; }
+
+@media (max-width: 540px) {
+  .card-editor-dialog .editor-form { gap: 13px; }
+  .card-editor-dialog .amount-input { padding-block: 12px; }
+  .card-editor-dialog .form-footer {
+    position: sticky;
+    bottom: -23px;
+    z-index: 1;
+    margin: 0 -8px -12px;
+    padding: 12px 8px;
+    background: #fff;
+  }
+  .card-editor-dialog .form-footer > .text-button { font-size: 11px; min-height: 36px; }
+  .card-editor-dialog .card-purchase-terms:has(> label) {
+    grid-template-columns: minmax(0, 1fr) minmax(85px, 0.65fr);
+  }
+  .credit-invoice-navigation { grid-template-columns: 40px minmax(0, 1fr) 40px; }
+  .credit-invoice-status { grid-column: 1 / -1; justify-self: start; margin: 0; }
+  .card-payment-context, .card-purchase-terms { grid-template-columns: minmax(0, 1fr); }
+  .card-invoice-totals, .card-payment-balance { flex-wrap: wrap; gap: 8px; }
+  .card-invoice-totals dl { width: 100%; }
+  .card-invoice-actions > button { flex: 1 1 auto; }
+}
 @media(max-width:767px){.cashflow-summary{grid-template-columns:1fr 1fr}.cashflow-summary .cashflow-ending{grid-column:1/-1}.cashflow-day{grid-template-columns:1fr;gap:10px}.cashflow-day-head{flex-direction:row;align-items:center;justify-content:space-between}.cashflow-day-head>span{align-items:flex-end;text-align:right}}

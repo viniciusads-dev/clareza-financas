@@ -1,12 +1,12 @@
 "use client";
 import { useRef, useState, type FormEvent } from "react";
-import { Check, LoaderCircle, ShieldCheck } from "lucide-react";
+import { Check, CreditCard, LoaderCircle, ShieldCheck, Wallet } from "lucide-react";
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-import { cardInvoiceForDueMonth, cardInvoiceForPurchaseDate, cardInvoicesFor, money, today, type State } from "@/shared/finance";
+import { brl, cardInvoiceForDueMonth, cardInvoiceForPurchaseDate, cardInvoicesFor, money, today, type Account, type CardInvoicePeriod, type State } from "@/shared/finance";
 import { mutate } from "@/frontend/api";
 
 import { toast } from "sonner";
@@ -17,13 +17,17 @@ import type { Editor } from "@/frontend/finance/types";
 import Picker from "@/frontend/components/finance/Picker";
 import TagPicker from "@/frontend/components/finance/TagPicker";
 import TransferDestination from "@/frontend/components/finance/TransferDestination";
+import CardPaymentFields from "@/frontend/components/finance/CardPaymentFields";
 import { createEditor } from "@/frontend/finance/editor";
+import { amountInput, cardDate, cardPaymentDraft, cardPurchaseDraft, cardPurchasePreview, enteredAmount, invoiceFields } from "@/frontend/finance/card-actions";
 
 export default function EditorDialog({ initial, state, refresh, onClose, onSaved }: { initial: Editor; state: State; refresh: () => Promise<void>; onClose: () => void; onSaved: () => void }) {
   const [editor, setEditor] = useState(initial); const [saving, setSaving] = useState(false); const [formError, setFormError] = useState("");
   const idempotencyKey = useRef(crypto.randomUUID());
   const [goalEditor, setGoalEditor] = useState<Editor>();
   const transactionMode = editor.kind === "transactions";
+  const cards = state.accounts.filter((account) => account.kind === "credit");
+  const cashAccounts = state.accounts.filter((account) => account.kind !== "credit");
   const linkExisting = transactionMode && editor.values.linkExisting === "true";
   const withdrawalGoal = transactionMode
     ? state.goals.find((goal) => goal.id === editor.values.fromGoalId)
@@ -60,6 +64,16 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
   const selectableInvoices = selectedInvoice && !invoiceOptions.some((invoice) => invoice.id === selectedInvoice.id)
     ? [...invoiceOptions, selectedInvoice]
     : invoiceOptions;
+  const paymentInvoice = invoiceOptions.find((invoice) => invoice.id === selectedInvoice?.id);
+  const purchaseCard = transactionMode && editor.values.type === "expense"
+    ? cards.find((card) => card.id === editor.values.accountId)
+    : undefined;
+  const isCardPayment = Boolean(destinationCard && selectedInvoice);
+  const installmentPurchase = editor.values.purchaseTerms === "installments" ||
+    (!editor.values.purchaseTerms && Number(editor.values.installments) > 1);
+  const purchasePreview = purchaseCard && !editor.id
+    ? cardPurchasePreview(purchaseCard, editor.values.date, enteredAmount(editor.values.amount), Number(editor.values.installments))
+    : undefined;
   const editedTransaction = editor?.kind === "transactions"
     ? state.transactions.find((transaction) => transaction.id === editor.id)
     : undefined;
@@ -82,27 +96,43 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
         .map((category) => ({ value: category.name, label: category.name }))
       : [];
   };
-  function field(key: string, value: string) {
-    if (editor?.values[key] !== value) idempotencyKey.current = crypto.randomUUID();
-    setEditor((current) =>
-      current
-        ? { ...current, values: { ...current.values, [key]: value } }
-        : current,
-    );
+  function fields(changes: Record<string, string>) {
+    if (Object.entries(changes).some(([key, value]) => editor.values[key] !== value))
+      idempotencyKey.current = crypto.randomUUID();
+    setEditor((current) => ({ ...current, values: { ...current.values, ...changes } }));
     setFormError("");
   }
+  function field(key: string, value: string) {
+    fields({ [key]: value });
+  }
   function selectDestination(accountId: string, goalId: string) {
-    field("toId", accountId);
-    field("toGoalId", goalId);
-    const destination = state.accounts.find((account) => account.id === accountId);
-    if (destination?.kind === "credit") {
-      const invoice = cardInvoiceForPurchaseDate(destination, today());
-      field("cardInvoiceId", invoice.id);
-      field("cardInvoicePeriodStart", invoice.periodStart);
-      field("cardInvoicePeriodEnd", invoice.periodEnd);
-      field("cardInvoiceDueDate", invoice.dueDate);
-      field("invoiceMonth", invoice.dueMonth);
-    }
+    const card = cards.find((item) => item.id === accountId);
+    if (card) {
+      const draft = cardPaymentDraft(state, card);
+      fields({ ...draft, toGoalId: "", accountId: editor.values.accountId || draft.accountId,
+        date: editor.values.date, title: editor.values.title, amount: editor.values.amount || draft.amount });
+    } else fields({ toId: accountId, toGoalId: goalId });
+  }
+  function selectPaymentCard(card: Account) {
+    const draft = cardPaymentDraft(state, card);
+    fields({ ...draft, date: editor.values.date, title: editor.values.title,
+      accountId: draft.accountId || editor.values.accountId, amount: suggestedPayment(draft.amount) });
+  }
+  function suggestedPayment(nextAmount: string) {
+    const current = editor.values.amount;
+    return !editor.id && (!current || current === amountInput(paymentInvoice?.outstanding ?? 0))
+      ? nextAmount
+      : current;
+  }
+  function selectPaymentInvoice(invoice: CardInvoicePeriod) {
+    const balance = invoiceOptions.find((item) => item.id === invoice.id)?.outstanding ?? 0;
+    fields({ ...invoiceFields(invoice), amount: suggestedPayment(balance > 0 ? amountInput(balance) : "") });
+  }
+  function returnToTransactions() {
+    fields({
+      toId: "", toGoalId: "", fromGoalId: "",
+      ...(purchaseCard ? { accountId: cashAccounts[0]?.id ?? "", installments: "1", purchaseTerms: "", status: "paid" } : {}),
+    });
   }
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -127,8 +157,9 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
         };
       else if (editor.kind === "transactions") {
         if (linkExisting && !values.toGoalId) throw Error("Escolha a meta que recebeu o valor.");
+        if (isCardPayment && !values.accountId) throw Error("Escolha a conta usada para pagar a fatura.");
         data = {
-          title: values.title,
+          title: isCardPayment ? values.title.trim() || `Pagamento · ${destinationCard?.name ?? "cartão"}`.slice(0, 100) : values.title,
           amount: money(values.amount),
           type: values.type,
           category:
@@ -228,7 +259,9 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
       onClose();
       onSaved();
       toast.success(
-        editor.kind === "recurrences"
+        isCardPayment ? editor.values.date > today() ? "Pagamento agendado." : "Pagamento registrado."
+        : purchasePreview ? `Compra registrada na fatura de ${monthLabel(purchasePreview.invoice.dueMonth)}.`
+        : editor.kind === "recurrences"
           ? "Recorrência salva."
           : editor.kind === "incomePlans"
             ? "Agendamento de renda salvo."
@@ -250,11 +283,13 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
       if (!open && !saving) onClose();
     }}
   >
-    <DialogContent className="editor-dialog">
+    <DialogContent className={isCardPayment || purchaseCard ? "editor-dialog card-editor-dialog" : "editor-dialog"}>
       <DialogHeader>
-        <span className="modal-kicker">SEU PRÓXIMO PEQUENO PASSO</span>
+        {!isCardPayment && !purchaseCard && <span className="modal-kicker">SEU PRÓXIMO PEQUENO PASSO</span>}
         <DialogTitle>
-          {linkExisting ? "Vincular transferência" : withdrawalGoal ? "Resgatar da meta" : <>{editor?.id
+          {isCardPayment ? (editor.id ? "Editar pagamento da fatura" : "Registrar pagamento da fatura")
+          : purchaseCard ? (editor.id ? "Editar compra no cartão" : "Nova compra no cartão")
+          : linkExisting ? "Vincular transferência" : withdrawalGoal ? "Resgatar da meta" : <>{editor?.id
             ? "Editar "
             : editor?.kind === "transactions"
               ? "Novo "
@@ -278,7 +313,11 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
                         : "tag"}</>}
         </DialogTitle>
         <DialogDescription>
-          {linkExisting
+          {isCardPayment
+            ? "Escolha a fatura, a conta e o valor do pagamento."
+            : purchaseCard
+              ? editor.id ? "Confira os dados desta compra na fatura." : "A data da compra define em qual fatura ela entra."
+              : linkExisting
             ? "Selecione a meta que recebeu o valor desta transferência."
             : withdrawalGoal
               ? `O dinheiro volta para o disponível de ${state.accounts.find((account) => account.id === withdrawalGoal.accountId)?.name ?? "sua conta"}.`
@@ -316,9 +355,37 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
               />
             </>
           )}
-          {editor.kind === "transactions" && !linkExisting && (
+          {isCardPayment && selectedInvoice && (
+            <CardPaymentFields
+              values={editor.values}
+              cards={cards}
+              accounts={cashAccounts}
+              invoice={selectedInvoice}
+              invoices={selectableInvoices}
+              invoiceBalance={paymentInvoice}
+              existing={editedTransaction}
+              onCardChange={selectPaymentCard}
+              onInvoiceChange={selectPaymentInvoice}
+              field={field}
+            />
+          )}
+          {editor.kind === "transactions" && !linkExisting && !isCardPayment && (
             <>
-              {!withdrawalGoal && <Tabs
+              {!withdrawalGoal && !purchaseCard && !editor.id && cards.length > 0 && (
+                <div className="card-entry-shortcuts">
+                  <button type="button" className="text-button" onClick={() => fields({
+                    ...cardPurchaseDraft(cards[0]), installments: "1", purchaseTerms: "",
+                  })}>
+                    <CreditCard size={16} /> Compra no cartão
+                  </button>
+                  <button type="button" className="text-button" onClick={() => fields({
+                    ...cardPaymentDraft(state, cards[0]), toGoalId: "",
+                  })}>
+                    <Wallet size={16} /> Pagar fatura
+                  </button>
+                </div>
+              )}
+              {!withdrawalGoal && !purchaseCard && <Tabs
                 value={editor.values.type}
                 onValueChange={(value) => {
                   field("type", value);
@@ -342,7 +409,7 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
                 <span>
                   {editingInstallment
                     ? "Valor desta parcela"
-                    : Number(editor.values.installments) > 1
+                    : purchaseCard
                       ? "Valor total da compra"
                       : "Quanto?"}
                 </span>
@@ -381,12 +448,12 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
                   label={
                     editor.values.type === "transfer"
                       ? "Conta de origem"
-                      : "Conta ou cartão"
+                      : purchaseCard ? "Cartão" : "Conta ou cartão"
                   }
                   value={editor.values.accountId}
                   onChange={(value) => {
                     field("accountId", value);
-                    field("installments", "1");
+                    if (!purchaseCard) field("installments", "1");
                     if (editor.values.type === "transfer" && !editor.values.toGoalId && editor.values.toId === value)
                       field("toId", "");
                     if (
@@ -398,13 +465,14 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
                   options={state.accounts
                     .filter(
                       (account) =>
-                        editor.values.type === "expense" ||
+                        purchaseCard ? account.kind === "credit" : editor.values.type === "expense" ||
                         account.kind !== "credit",
                     )
                     .map((account) => ({
                       value: account.id,
                       label: account.name,
                     }))}
+                  disabled={editingInstallment}
                 />}
                 {withdrawalGoal ? (
                   <div className="field">
@@ -437,11 +505,8 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
                 )}
                 <label className="field">
                   <span>
-                    {editor.id &&
-                      state.accounts.find(
-                        (account) => account.id === editor.values.accountId,
-                      )?.kind === "credit"
-                      ? "Vencimento da parcela"
+                    {purchaseCard
+                      ? editor.id ? "Vencimento na fatura" : "Data da compra"
                       : "Data"}
                   </span>
                   <input
@@ -452,32 +517,7 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
                     onChange={(event) => field("date", event.target.value)}
                   />
                 </label>
-                {editor.values.type !== "transfer" &&
-                  (state.accounts.find(
-                    (account) => account.id === editor.values.accountId,
-                  )?.kind === "credit" ? (
-                    <label className="field">
-                      <span>
-                        Parcelas{" "}
-                        {editingInstallment
-                          ? `(editando ${editedTransaction?.installment ?? 1}/${editedTransaction?.installments})`
-                          : editor.id
-                            ? "(edição desta compra)"
-                            : ""}
-                      </span>
-                      <input
-                        type="number"
-                        min="1"
-                        max="48"
-                        disabled={!!editor.id}
-                        required
-                        value={editor.values.installments}
-                        onChange={(event) =>
-                          field("installments", event.target.value)
-                        }
-                      />
-                    </label>
-                  ) : (
+                {editor.values.type !== "transfer" && !purchaseCard && (
                     <Picker
                       label="Situação"
                       value={editor.values.status}
@@ -499,8 +539,40 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
                         },
                       ]}
                     />
-                  ))}
+                  )}
               </div>
+              {purchaseCard && !editor.id && (
+                <div className="card-purchase-terms">
+                  <Tabs value={installmentPurchase ? "installments" : "single"}
+                    onValueChange={(value) => fields({ purchaseTerms: value, installments: value === "single" ? "1" : "2" })}>
+                    <TabsList aria-label="Parcelamento">
+                      <TabsTrigger value="single">À vista</TabsTrigger>
+                      <TabsTrigger value="installments">Parcelado</TabsTrigger>
+                    </TabsList>
+                  </Tabs>
+                  {installmentPurchase && (
+                    <label className="field">
+                      <span>Parcelas</span>
+                      <input type="number" aria-label="Número de parcelas" min="2" max="48" required value={editor.values.installments}
+                        onChange={(event) => field("installments", event.target.value)} />
+                    </label>
+                  )}
+                </div>
+              )}
+              {purchasePreview && (
+                <div className="card-purchase-preview" aria-live="polite">
+                  <strong>{purchasePreview.installments.length > 1 ? "Primeira parcela" : "Entra na fatura" } de {monthLabel(purchasePreview.invoice.dueMonth)}</strong>
+                  <span>Vence em {cardDate(purchasePreview.invoice.dueDate)}</span>
+                  {purchasePreview.installments.length > 1 && (
+                    <span>
+                      {purchasePreview.installments.every((amount) => amount === purchasePreview.installments[0])
+                        ? `${purchasePreview.installments.length}× de ${brl(purchasePreview.installments[0])}`
+                        : `Primeira de ${brl(purchasePreview.installments[0])} e última de ${brl(purchasePreview.installments[purchasePreview.installments.length - 1])}`}
+                      {" · Último vencimento em "}{cardDate(purchasePreview.lastDueDate)}
+                    </span>
+                  )}
+                </div>
+              )}
               {editor.values.type !== "transfer" &&
                 subcategoriesFor(editor.values.category).length > 0 && (
                   <Picker
@@ -519,30 +591,6 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
                     onChange={(value) => field("tags", value)}
                   />
                 )}
-              {editor.values.type === "transfer" && destinationCard && selectedInvoice && (
-                <label className="field">
-                  <span>Fatura que estou pagando</span>
-                  <select
-                    required
-                    value={selectedInvoice.id}
-                    onChange={(event) => {
-                      const invoice = selectableInvoices.find((item) => item.id === event.target.value);
-                      if (!invoice) return;
-                      field("cardInvoiceId", invoice.id);
-                      field("cardInvoicePeriodStart", invoice.periodStart);
-                      field("cardInvoicePeriodEnd", invoice.periodEnd);
-                      field("cardInvoiceDueDate", invoice.dueDate);
-                      field("invoiceMonth", invoice.dueMonth);
-                    }}
-                  >
-                    {[...selectableInvoices].reverse().map((invoice) => (
-                      <option key={invoice.id} value={invoice.id}>
-                        Fatura de {monthLabel(invoice.dueMonth)} · vence {new Date(`${invoice.dueDate}T12:00:00`).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              )}
               {editingInstallment && (
                 <p className="form-hint">
                   Você está alterando somente esta parcela ({editedTransaction?.installment ?? 1}/{editedTransaction?.installments}). As demais parcelas e a data original da compra serão mantidas.
@@ -554,14 +602,6 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
                   lançar.
                 </p>
               )}
-              {state.accounts.find(
-                (account) => account.id === editor.values.accountId,
-              )?.kind === "credit" && (
-                  <p className="form-hint">
-                    Compras a partir do dia de fechamento entram na próxima
-                    fatura. O valor total será dividido entre as parcelas.
-                  </p>
-                )}
             </>
           )}
           {editor.kind === "incomePlans" && (
@@ -1075,6 +1115,11 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
             </p>
           )}
           <div className="form-footer">
+            {!editor.id && !initial.values.cardIntent && (isCardPayment || purchaseCard) && (
+              <button className="text-button" type="button" disabled={saving} onClick={returnToTransactions}>
+                Outros lançamentos
+              </button>
+            )}
             <button
               type="button"
               className="secondary-button"
@@ -1087,6 +1132,7 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
               className="primary-button"
               disabled={
                 saving ||
+                (isCardPayment && !editor.values.accountId) ||
                 (linkExisting && !editor.values.toGoalId) ||
                 (transactionMode && editor.values.type === "transfer" && !editor.values.toId) ||
                 ((editor.kind === "transactions" ||
@@ -1101,13 +1147,16 @@ export default function EditorDialog({ initial, state, refresh, onClose, onSaved
               ) : (
                 <Check size={17} />
               )}{" "}
-              {saving ? "Salvando…" : linkExisting ? "Vincular" : withdrawalGoal ? "Resgatar" : "Salvar"}
+              {saving ? "Salvando…"
+                : isCardPayment ? editor.values.date > today() ? "Agendar pagamento" : "Salvar pagamento"
+                : purchaseCard ? "Salvar compra"
+                : linkExisting ? "Vincular" : withdrawalGoal ? "Resgatar" : "Salvar"}
             </button>
           </div>
-          <p className="form-reassurance">
+          {!isCardPayment && !purchaseCard && <p className="form-reassurance">
             <ShieldCheck size={14} /> Seus registros ficam no seu espaço
             privado.
-          </p>
+          </p>}
         </form>
       )}
     </DialogContent>

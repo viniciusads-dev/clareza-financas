@@ -57,5 +57,6 @@ export function createEditor(real: State, month: string, kind: FormKind, record?
         .replace(".", ",");
   if (record && "nextDate" in record)
     values.startDate = String((record as Recurrence).startDate);
+  if (extra.confirmScheduled === "true") values.date = today();
   return { kind, id: record?.id, values };
 }

@@ -14,6 +14,7 @@ await build({
       export {agendaFor} from './frontend/finance/presentation';
       export {filterTransactions} from './frontend/finance/transactions';
       export {createEditor} from './frontend/finance/editor';
+      export {cardPaymentDraft, cardPurchasePreview} from './frontend/finance/card-actions';
       export {createUiSession} from './frontend/finance/ui-session';
       export {demoState} from './frontend/demo';
       export {EMPTY, cardInvoiceForPurchaseDate, cardInvoicesFor, today} from './shared/finance';

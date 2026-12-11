@@ -2,7 +2,7 @@ import type { AgendaItem } from "@/frontend/finance/types";
 import { addDays, cardInvoiceForTransaction, cardInvoicesFor, categories, colors, today, type CardInvoice, type State, type Transaction } from "@/shared/finance";
 export const incomeCategories = ["Salário", "Freelance", "Outros"];
 export const expenseCategories = categories.filter(
-  (category) => !incomeCategories.includes(category),
+  (category) => category === "Outros" || !incomeCategories.includes(category),
 );
 export const frequencyLabels = {
   weekly: "Toda semana",

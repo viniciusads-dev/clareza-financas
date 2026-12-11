@@ -1,6 +1,6 @@
 "use client";
 import { useMemo, useState, type CSSProperties } from "react";
-import { ArrowRight, ArrowUpRight, CreditCard, Info, Pencil, Plus, Trash2 } from "lucide-react";
+import { ArrowRight, ChevronLeft, ChevronRight, CreditCard, Pencil, Plus, Trash2 } from "lucide-react";
 
 import { Progress } from "@/components/ui/progress";
 
@@ -10,6 +10,8 @@ import { monthLabel } from "@/frontend/finance/presentation";
 import type { PageProps } from "@/frontend/finance/types";
 import Empty from "@/frontend/components/finance/Empty";
 import TransactionTable from "@/frontend/components/finance/TransactionTable";
+import CardInvoiceActions from "@/frontend/components/finance/CardInvoiceActions";
+import { invoiceForAction } from "@/frontend/finance/card-actions";
 
 function dayMonth(date: string) {
   return new Date(`${date}T12:00:00`).toLocaleDateString("pt-BR", {
@@ -42,11 +44,14 @@ function CreditCardPanel({
   setOverviewAccountId: PageProps["setOverviewAccountId"];
 }) {
   const invoices = useMemo(() => cardInvoicesFor(state, account), [state, account]);
-  const currentId = cardInvoiceForPurchaseDate(account, today()).id;
-  const [selectedId, setSelectedId] = useState(currentId);
-  const selectedIndex = invoices.findIndex((invoice) => invoice.id === selectedId);
-  const currentIndex = invoices.findIndex((invoice) => invoice.id === currentId);
-  const invoice = invoices[selectedIndex >= 0 ? selectedIndex : Math.max(0, currentIndex)];
+  const asOf = today();
+  const current = cardInvoiceForPurchaseDate(account, asOf);
+  const [selectedId, setSelectedId] = useState("");
+  const selected = invoices.find((invoice) => invoice.id === selectedId) ?? invoiceForAction(account, invoices, asOf);
+  const invoice = selected ?? invoices[0];
+  const currentId = current.id;
+  const selectedIndex = invoices.indexOf(invoice);
+  const display = (amount: number) => hidden ? "R$ •••••" : brl(amount);
   const target = account.monthlyTarget ?? 0;
   const remainingToTarget = Math.max(0, target - invoice.spent);
   const targetProgress = target
@@ -73,11 +78,10 @@ function CreditCardPanel({
     .reduce((sum, item) => sum + item.projectedOutstanding, 0);
   const currentLabel = invoice.id === currentId
     ? "Fatura atual"
-    : invoice.periodEnd < cardInvoiceForPurchaseDate(account, today()).periodEnd
-      ? "Faturas anteriores"
-      : "Próxima fatura";
-  const currentYear = today().slice(0, 4);
-  const dueDate = invoice.dueDate.slice(0, 4) === currentYear
+    : invoice.periodEnd < current.periodEnd
+      ? "Fatura anterior"
+      : "Fatura futura";
+  const dueDate = invoice.dueDate.slice(0, 4) === asOf.slice(0, 4)
     ? dayMonth(invoice.dueDate)
     : new Date(`${invoice.dueDate}T12:00:00`).toLocaleDateString("pt-BR", {
         day: "2-digit",
@@ -87,6 +91,10 @@ function CreditCardPanel({
   const bankUse = account.limit
     ? Math.min(100, (totalDebt / account.limit) * 100)
     : 0;
+  const editInvoice: PageProps["openEditor"] = (...args) => {
+    setSelectedId(invoice.id);
+    openEditor(...args);
+  };
 
   return (
     <article className="panel credit-container" key={account.id}>
@@ -108,10 +116,11 @@ function CreditCardPanel({
           <button
             type="button"
             className="secondary-button"
+            aria-label="Fatura anterior"
             disabled={selectedIndex <= 0}
             onClick={() => setSelectedId(invoices[Math.max(0, selectedIndex - 1)]?.id ?? currentId)}
           >
-            Fatura anterior
+            <ChevronLeft size={18} aria-hidden />
           </button>
           <label className="field">
             <span>Selecionar fatura</span>
@@ -129,10 +138,11 @@ function CreditCardPanel({
           <button
             type="button"
             className="secondary-button"
+            aria-label="Próxima fatura"
             disabled={selectedIndex < 0 || selectedIndex >= invoices.length - 1}
             onClick={() => setSelectedId(invoices[Math.min(invoices.length - 1, selectedIndex + 1)]?.id ?? currentId)}
           >
-            Próxima fatura
+            <ChevronRight size={18} aria-hidden />
           </button>
           <span className={`credit-invoice-status ${invoice.status}`}>
             {statusLabel(invoice.status)}
@@ -144,11 +154,35 @@ function CreditCardPanel({
             ? `/${invoice.periodStart.slice(0, 4)}–${invoice.periodEnd.slice(0, 4)}`
             : `/${invoice.periodEnd.slice(0, 4)}`}
         </p>
-        <div className="credit-spent-primary">
-          <span>Compras nesta fatura</span>
-          <strong>{hidden ? "R$ •••••" : brl(invoice.spent)}</strong>
+        <div className="card-invoice-totals">
+          <div className="credit-spent-primary">
+            <span>Em aberto</span>
+            <strong>{display(invoice.outstanding)}</strong>
+          </div>
+          <dl>
+            <div><dt>Total da fatura</dt><dd>{display(invoice.spent)}</dd></div>
+            <div><dt>Já pago</dt><dd>{display(invoice.paid)}</dd></div>
+            {invoice.scheduledPayment > 0 && <div><dt>Agendado</dt><dd>{display(invoice.scheduledPayment)}</dd></div>}
+          </dl>
         </div>
+        <CardInvoiceActions state={state} card={account} invoice={invoice} openEditor={editInvoice} />
 
+        <details className="credit-invoice-purchases" open={invoice.purchases.length > 0}>
+          <summary>Compras desta fatura ({invoice.purchases.length})</summary>
+          {invoice.purchases.length ? (
+            <TransactionTable rows={invoice.purchases} state={state} hidden={hidden} openEditor={editInvoice} askDelete={askDelete} />
+          ) : (
+            <p>Nenhuma compra associada a esta fatura.</p>
+          )}
+        </details>
+        {invoice.payments.length > 0 && (
+          <details className="credit-invoice-purchases" open={invoice.scheduledPayment > 0}>
+            <summary>Pagamentos ({invoice.payments.length})</summary>
+            <TransactionTable rows={invoice.payments} state={state} hidden={hidden} openEditor={editInvoice} askDelete={askDelete} />
+          </details>
+        )}
+        <details className="credit-bank-limit card-planning-details">
+          <summary>Limite e planejamento</summary>
         <section className="credit-personal-target" aria-label="Meta pessoal por fatura">
           {target > 0 ? (
             <>
@@ -178,22 +212,10 @@ function CreditCardPanel({
             <span>Em relação à fatura anterior</span>
             <strong>{hidden ? "Valores ocultos" : comparison}</strong>
           </div>
-          <div>
-            <span>Pago até hoje</span>
-            <strong>{hidden ? "R$ •••••" : brl(invoice.paid)}</strong>
-          </div>
-          <div>
-            <span>Em aberto</span>
-            <strong>{hidden ? "R$ •••••" : brl(invoice.outstanding)}</strong>
-          </div>
-          <div>
-            <span>Pagamento agendado</span>
-            <strong>{hidden ? "R$ •••••" : brl(invoice.scheduledPayment)}</strong>
-          </div>
-          <div>
+          {invoice.scheduledPayment > 0 && <div>
             <span>Saldo previsto após agendamento</span>
             <strong>{hidden ? "R$ •••••" : brl(invoice.projectedOutstanding)}</strong>
-          </div>
+          </div>}
           <div>
             <span>Compromissos em faturas futuras</span>
             <strong>{hidden ? "R$ •••••" : brl(futureCommitted)}</strong>
@@ -207,29 +229,13 @@ function CreditCardPanel({
           </p>
         )}
 
-        <details className="credit-invoice-purchases" open={invoice.purchases.length > 0}>
-          <summary>Compras desta fatura ({invoice.purchases.length})</summary>
-          {invoice.purchases.length ? (
-            <TransactionTable
-              rows={invoice.purchases}
-              state={state}
-              hidden={hidden}
-              openEditor={openEditor}
-              askDelete={askDelete}
-            />
-          ) : (
-            <p>Nenhuma compra associada a esta fatura.</p>
-          )}
-        </details>
-
-        <details className="credit-bank-limit">
-          <summary>
+          <div className="card-bank-limit-row">
             Limite concedido pelo banco
-            <strong>{hidden ? "R$ •••••" : brl(account.limit)}</strong>
-          </summary>
-          <div>
+            <strong>{display(account.limit)}</strong>
+          </div>
+          <div className="card-bank-limit-row">
             <span>Uso total considerado no cartão</span>
-            <strong>{hidden ? "R$ •••••" : brl(totalDebt)}</strong>
+            <strong>{display(totalDebt)}</strong>
           </div>
           <Progress
             value={hidden ? 0 : bankUse}
@@ -247,26 +253,6 @@ function CreditCardPanel({
             }}
           >
             Analisar gastos <ArrowRight size={15} />
-          </button>
-          <button
-            className="text-button"
-            disabled={invoice.projectedOutstanding <= 0}
-            onClick={() =>
-              openEditor("transactions", undefined, {
-                type: "transfer",
-                toId: account.id,
-                title: `Pagamento · ${account.name}`,
-                invoiceMonth: invoice.dueMonth,
-                cardInvoiceId: invoice.id,
-                cardInvoicePeriodStart: invoice.periodStart,
-                cardInvoicePeriodEnd: invoice.periodEnd,
-                cardInvoiceDueDate: invoice.dueDate,
-                amount: (invoice.projectedOutstanding / 100).toFixed(2).replace(".", ","),
-                date: today(),
-              })
-            }
-          >
-            {invoice.projectedOutstanding > 0 ? "Registrar pagamento" : "Fatura coberta"} <ArrowUpRight size={16} />
           </button>
           <button className="icon-button" aria-label={`Editar ${account.name}`} onClick={() => openEditor("accounts", account)}>
             <Pencil size={16} />
@@ -394,7 +380,7 @@ export default function AccountsPage({ state, hidden, openEditor, askDelete, sta
           Adicionar cartão <Plus size={16} />
         </button>
       </div>
-      <div className="account-grid">
+      <div className="account-grid credit-accounts-grid">
         {creditCards.map(({ account, totalDebt }) => (
           <CreditCardPanel
             key={account.id}
@@ -422,13 +408,6 @@ export default function AccountsPage({ state, hidden, openEditor, askDelete, sta
           />
         </section>
       )}
-      <div className="info-note">
-        <Info size={18} />
-        <p>
-          Os saldos são calculados pelos seus registros. O pagamento
-          do cartão é uma transferência e não soma uma nova despesa.
-        </p>
-      </div>
     </>
   );
 }

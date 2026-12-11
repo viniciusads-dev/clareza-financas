@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   OverviewPage, TransactionsPage, AccountsPage, AgendaPage, AuthSessionError, parseNavigation, navigationSearch, overviewModel, transactionsForAccount, filterTransactions, agendaFor, cardInvoiceForPurchaseDate, cardInvoicesFor, today, createEditor,
-  createUiSession, demoState, EMPTY,
+  createUiSession, demoState, EMPTY, cardPaymentDraft, cardPurchasePreview,
 } from '../.sites-runtime/frontend-test.mjs';
 
 const month = '2026-09';
@@ -16,6 +16,40 @@ function props(state = demoState(month), uiSession = createUiSession()) {
 }
 const render = (Page, value) => renderToStaticMarkup(createElement(Page, value));
 const rows = html => (html.match(/data-slot="table-row"/g) ?? []).length - 1;
+
+test('Card purchase preview uses the purchase date, exact installments and cutoff day', () => {
+  const card = { id: 'card', name: 'Cartão', kind: 'credit', closing: 24, due: 10 };
+  const onClosing = cardPurchasePreview(card, '2026-09-24', 10000, 3);
+  assert.equal(onClosing.invoice.dueDate, '2026-10-10');
+  assert.deepEqual(onClosing.installments, [3334, 3333, 3333]);
+  assert.equal(onClosing.lastDueDate, '2026-12-10');
+  assert.equal(cardPurchasePreview(card, '2026-09-25', 10000, 1).invoice.dueDate, '2026-11-10');
+  assert.deepEqual(cardPurchasePreview(card, '2026-09-25', 2, 3).installments, []);
+});
+
+test('Payment draft selects the oldest unpaid closed invoice and excludes scheduled payments from cash paid', (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: new Date('2026-10-01T15:00:00Z') });
+  const card = { id: 'card', name: 'Cartão', kind: 'credit', opening: 0, color: '#267a55', limit: 200000, closing: 24, due: 10 };
+  const account = { id: 'account', name: 'Conta', kind: 'checking', opening: 100000 };
+  const other = { ...account, id: 'other' };
+  const purchase = { id: 'buy', title: 'Compra', type: 'expense', accountId: card.id, amount: 10000, purchaseDate: '2026-09-15', date: '2026-10-10' };
+  const payment = { id: 'pay', type: 'transfer', title: 'Pagamento', status: 'paid', accountId: other.id, toId: card.id, amount: 3000, date: '2026-09-25', invoiceMonth: '2026-10' };
+  const scheduled = { ...payment, id: 'scheduled', amount: 7000, date: '2026-10-15' };
+  const state = { ...EMPTY, accounts: [account, other, card], transactions: [purchase, payment, scheduled] };
+  const draft = cardPaymentDraft(state, card);
+  assert.equal(draft.accountId, other.id);
+  assert.equal(draft.invoiceMonth, '2026-10');
+  assert.equal(draft.amount, '70,00');
+  const html = render(AccountsPage, props(state));
+  assert.match(html, /Em aberto.*70,00/);
+  assert.match(html, /Registrar pagamento/);
+  assert.match(html, /Registrar como pago/);
+  assert.match(html, /Limite e planejamento/);
+  const recording = createEditor(state, month, 'transactions', scheduled, { confirmScheduled: 'true' });
+  assert.equal(recording.id, scheduled.id);
+  assert.equal(recording.values.date, '2026-10-01');
+  assert.equal(recording.values.invoiceMonth, '2026-10');
+});
 
 test('Linked reserves stay in real cash and are excluded from the available cash projection', () => {
   const bank = { id: 'bank', name: 'Nubank', kind: 'checking', opening: 300000, color: '#267a55' };

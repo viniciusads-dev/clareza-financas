@@ -6,7 +6,7 @@ import { Progress } from "@/components/ui/progress";
 import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 
 import { Area, AreaChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { brl } from "@/shared/finance";
+import { brl, cardInvoicesFor } from "@/shared/finance";
 
 import { monthLabel, categoryColorFor, shortDate } from "@/frontend/finance/presentation";
 import { ALL_ACCOUNTS, type AlertItem, type PageProps } from "@/frontend/finance/types";
@@ -16,6 +16,7 @@ import TransactionTable from "@/frontend/components/finance/TransactionTable";
 import GoalCard from "@/frontend/components/finance/GoalCard";
 import AgendaRow from "@/frontend/components/finance/AgendaRow";
 import QuickEntry from "@/frontend/components/finance/QuickEntry";
+import CardInvoiceActions from "@/frontend/components/finance/CardInvoiceActions";
 
 import { overviewModel } from "./overview-model";
 
@@ -46,6 +47,9 @@ function OverviewPage({ state, month, hidden, focus, openEditor, askDelete, setV
   const headlineBalance = selectedAccount?.kind === "credit"
     ? cardLimitAvailable ?? 0
     : cash;
+  const cardInvoice = useMemo(() => selectedAccount?.kind === "credit"
+    ? cardInvoicesFor(state, selectedAccount).find((invoice) => invoice.dueMonth === month)
+    : undefined, [state, selectedAccount, month]);
   const recentTransactions = useMemo(() => [...stats.tx].sort((a, b) => b.date.localeCompare(a.date)).slice(0, 5), [stats.tx]);
   const alertCard = (alert: AlertItem) => (
     <div className={`alert-item ${alert.tone}`} key={alert.id}>
@@ -177,6 +181,8 @@ function OverviewPage({ state, month, hidden, focus, openEditor, askDelete, setV
               </>
             )}
           </div>
+          {selectedAccount?.kind === "credit" &&
+            <CardInvoiceActions state={state} card={selectedAccount} invoice={cardInvoice} openEditor={openEditor} />}
         </article>
         <article className="metric-card">
           <span className="metric-icon green">

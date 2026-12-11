@@ -6,7 +6,8 @@ import { Download, Plus, Search } from "lucide-react";
 
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
-import { cardInvoiceForPurchaseDate, cardInvoicesFor, monthStats, today } from "@/shared/finance";
+import { brl, cardInvoiceForPurchaseDate, cardInvoicesFor, monthStats, today } from "@/shared/finance";
+import { cardDate, invoiceForAction } from "@/frontend/finance/card-actions";
 import { monthLabel } from "@/frontend/finance/presentation";
 
 import { toast } from "sonner";
@@ -15,6 +16,7 @@ import type { PageProps } from "@/frontend/finance/types";
 import Empty from "@/frontend/components/finance/Empty";
 
 import TransactionTable from "@/frontend/components/finance/TransactionTable";
+import CardInvoiceActions from "@/frontend/components/finance/CardInvoiceActions";
 
 import { filterTransactions, transactionAccountsLabel } from "@/frontend/finance/transactions";
 export default function TransactionsPage({ state, month, hidden, demo, openEditor, askDelete, uiSession }: Pick<PageProps, "state" | "month" | "hidden" | "demo" | "openEditor" | "askDelete" | "uiSession">) {
@@ -22,15 +24,20 @@ export default function TransactionsPage({ state, month, hidden, demo, openEdito
   const [controls, setControls] = useState(uiSession.getTransactions);
   const [cardId, setCardId] = useState("all");
   const [invoiceId, setInvoiceId] = useState("");
-  const { search, filter } = controls;
+  const [invoiceFilter, setInvoiceFilter] = useState("all");
+  const { search } = controls;
+  const selectedCard = state.accounts.find((account) => account.id === cardId && account.kind === "credit");
+  const filter = selectedCard ? invoiceFilter : controls.filter;
   function updateControls(next: typeof controls) {
     uiSession.setTransactions(next);
     setControls(next);
   }
   const setSearch = (search: string) => updateControls({ ...controls, search, page: 1 });
-  const setFilter = (filter: string) => updateControls({ ...controls, filter, page: 1 });
+  const setFilter = (value: string) => {
+    if (selectedCard) setInvoiceFilter(value);
+    updateControls({ ...controls, filter: selectedCard ? controls.filter : value, page: 1 });
+  };
   const stats = useMemo(() => monthStats(state, month), [state, month]);
-  const selectedCard = state.accounts.find((account) => account.id === cardId && account.kind === "credit");
   const invoices = useMemo(
     () => selectedCard ? cardInvoicesFor(state, selectedCard) : [],
     [state, selectedCard],
@@ -38,7 +45,7 @@ export default function TransactionsPage({ state, month, hidden, demo, openEdito
   const currentInvoiceId = selectedCard ? cardInvoiceForPurchaseDate(selectedCard, today()).id : "";
   const selectedInvoice = selectedCard
     ? invoices.find((invoice) => invoice.id === invoiceId) ??
-      invoices.find((invoice) => invoice.id === currentInvoiceId) ??
+      invoiceForAction(selectedCard, invoices) ??
       invoices[invoices.length - 1]
     : undefined;
   const scopedTransactions = useMemo(
@@ -105,8 +112,8 @@ export default function TransactionsPage({ state, month, hidden, demo, openEdito
             onChange={(event) => {
               const nextCardId = event.target.value;
               setCardId(nextCardId);
-              const nextCard = state.accounts.find((account) => account.id === nextCardId && account.kind === "credit");
-              setInvoiceId(nextCard ? cardInvoiceForPurchaseDate(nextCard, today()).id : "");
+              setInvoiceId("");
+              setInvoiceFilter("all");
               updateControls({ ...controls, page: 1 });
             }}
           >
@@ -129,12 +136,21 @@ export default function TransactionsPage({ state, month, hidden, demo, openEdito
           </label>
         )}
       </div>
+      {selectedCard && selectedInvoice && (
+        <section className="transaction-invoice-summary" aria-label="Resumo da fatura">
+          <div>
+            <span>Em aberto · vence {cardDate(selectedInvoice.dueDate)}</span>
+            <strong>{hidden ? "R$ •••••" : brl(selectedInvoice.outstanding)}</strong>
+          </div>
+          <CardInvoiceActions state={state} card={selectedCard} invoice={selectedInvoice} openEditor={openEditor} />
+        </section>
+      )}
       <div className="transaction-controls">
         <Tabs value={filter} onValueChange={setFilter}>
           <TabsList>
             <TabsTrigger value="all">Todos</TabsTrigger>
-            <TabsTrigger value="expense">Despesas</TabsTrigger>
-            <TabsTrigger value="income">Receitas</TabsTrigger>
+            <TabsTrigger value="expense">{selectedCard ? "Compras" : "Despesas"}</TabsTrigger>
+            <TabsTrigger value={selectedCard ? "transfer" : "income"}>{selectedCard ? "Pagamentos" : "Receitas"}</TabsTrigger>
             <TabsTrigger value="pending">Pendentes</TabsTrigger>
           </TabsList>
         </Tabs>
@@ -167,14 +183,14 @@ export default function TransactionsPage({ state, month, hidden, demo, openEdito
           text={selectedCard && selectedInvoice
             ? "Esta fatura ainda não tem movimentos. Você pode registrar uma compra ou pagamento."
             : "Tente outro mês ou filtro, ou registre um novo movimento."}
-          action={
+          action={!selectedCard && (
             <button
               className="primary-button"
               onClick={() => openEditor("transactions")}
             >
               <Plus size={17} /> Novo lançamento
             </button>
-          }
+          )}
         />
       )}
       {pageCount > 1 && (
